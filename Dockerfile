@@ -71,12 +71,14 @@ COPY supervisord.conf /opt/assistant/supervisord.conf
 RUN chmod 0755 /opt/assistant/scripts/smoke-test.sh
 
 COPY bin/ops-mcp /usr/local/bin/ops-mcp
+COPY bin/splunk-mcp /usr/local/bin/splunk-mcp
 COPY bin/slack-bot /usr/local/bin/slack-bot
 COPY bin/claude-ask /usr/local/bin/claude-ask
 COPY bin/healthcheck /usr/local/bin/healthcheck
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod 0755 \
       /usr/local/bin/ops-mcp \
+      /usr/local/bin/splunk-mcp \
       /usr/local/bin/slack-bot \
       /usr/local/bin/claude-ask \
       /usr/local/bin/healthcheck \

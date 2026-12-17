@@ -75,7 +75,6 @@ class MCPServerTests(unittest.TestCase):
             {
                 "slack_post_message",
                 "slack_list_channels",
-                "splunk_search",
                 "github_create_issue",
                 "memory_save_note",
                 "memory_search_notes",
@@ -84,6 +83,7 @@ class MCPServerTests(unittest.TestCase):
                 "memory_delete_note",
             },
         )
+        self.assertNotIn("splunk_search", tools)
         for tool in listed["result"]["tools"]:
             self.assertEqual(tool["inputSchema"]["type"], "object")
 
@@ -177,7 +177,7 @@ class MCPServerTests(unittest.TestCase):
                 "jsonrpc": "2.0",
                 "id": 2,
                 "method": "tools/call",
-                "params": {"name": "splunk_search", "arguments": {}},
+                "params": {"name": "github_create_issue", "arguments": {}},
             }
         )
         self.assertTrue(missing_arg["result"]["isError"])
@@ -198,6 +198,65 @@ class MCPServerTests(unittest.TestCase):
 
         ping = self.call({"jsonrpc": "2.0", "id": 5, "method": "ping"})
         self.assertEqual(ping["result"], {})
+
+    def test_splunk_profile_exposes_only_splunk_search(self):
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith(("SLACK_", "SPLUNK_", "GITHUB_"))
+        }
+        env["PYTHONPATH"] = PROJECT_ROOT
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "assistant.mcp_server", "--profile", "splunk"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        try:
+            def call(message):
+                proc.stdin.write(json.dumps(message) + "\n")
+                proc.stdin.flush()
+                return json.loads(proc.stdout.readline())
+
+            init = call(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {"protocolVersion": "2025-06-18"},
+                }
+            )
+            self.assertEqual(init["result"]["serverInfo"]["name"], "claude-assistant-splunk")
+            listed = call({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+            tools = {tool["name"] for tool in listed["result"]["tools"]}
+            self.assertEqual(tools, {"splunk_search"})
+            schema = listed["result"]["tools"][0]["inputSchema"]
+            self.assertEqual(schema["required"], ["query"])
+            # No SPLUNK_* env in this subprocess -> tool returns isError, not a protocol crash.
+            missing = call(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": {"name": "splunk_search", "arguments": {"query": "index=main"}},
+                }
+            )
+            self.assertTrue(missing["result"]["isError"])
+            self.assertIn("SPLUNK_URL", missing["result"]["content"][0]["text"])
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                try:
+                    if stream:
+                        stream.close()
+                except OSError:
+                    pass
 
 
 if __name__ == "__main__":

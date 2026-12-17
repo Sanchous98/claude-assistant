@@ -18,11 +18,10 @@ Slack (Socket Mode, DM / @mention / треды)
 │   └─ cron (root) → задачи пользователя claude               │
 │                     └─ /usr/local/bin/claude-ask → Claude   │
 │                                                             │
-│  MCP stdio server «ops» (один для бота, CLI и cron):        │
-│   • splunk_search      → Splunk Enterprise REST API (8089)  │
-│   • slack_post_message / slack_list_channels → Slack Web API│
-│   • github_create_issue → GitHub REST API                   │
-│   • memory_*            → markdown-заметки (/data/memory)   │
+│  MCP stdio-серверы (общий config/mcp.json → .mcp.json):     │
+│   • «splunk»: splunk_search → Splunk Enterprise REST API    │
+│   • «ops»: slack_post_message / slack_list_channels,        │
+│            github_create_issue, memory_*                    │
 │                                                             │
 │  Claude Code CLI + Bash/Read/Write/Edit/Grep/Glob           │
 │   /workspace/project — исходники проекта (ro)               │
@@ -39,7 +38,7 @@ Slack (Socket Mode, DM / @mention / треды)
   Команды `!new` (сбросить контекст треда) и `!help`.
 - **Исходники проекта:** `PROJECT_PATH` монтируется в `/workspace/project` только для чтения (по умолчанию; можно
   переключить на `:rw` в `docker-compose.yml`). Claude читает код через `Read`/`Grep`/`Glob`/`Bash`.
-- **Splunk Enterprise:** MCP-инструмент `splunk_search` ходит в REST API (`/services/search/jobs`) с bearer-токеном
+- **Splunk Enterprise:** MCP-сервер `splunk` (инструмент `splunk_search`) ходит в REST API (`/services/search/jobs`) с bearer-токеном
   (или basic auth), поддерживает `earliest`/`latest`/`max_results`, таймауты и `SPLUNK_VERIFY_SSL=false` для
   самоподписанных сертификатов. Опасные команды (`delete`, `outputlookup`, `collect`, `script`, …) блокируются.
 - **GitHub:** `github_create_issue` создаёт issue в репозитории по умолчанию (`GITHUB_DEFAULT_REPO`) или в явно
@@ -228,26 +227,58 @@ docker run --rm -v claude-assistant_claude-memory:/data -v "$PWD:/backup" alpine
   tar czf /backup/memory-backup.tgz -C /data .
 ```
 
-## MCP-инструменты (`ops`)
+## MCP-серверы (`splunk` и `ops`)
 
-Один stdio MCP-сервер (`assistant/mcp_server.py`) подключён и к Slack-боту (через Claude Agent SDK), и к Claude Code
-CLI/cron (через `/workspace/.mcp.json`). Инструменты:
+Оба stdio MCP-сервера реализованы одним модулем `assistant/mcp_server.py` (`--profile ops|splunk`) и описаны в
+**одном** файле `config/mcp.json`, который bind-mount'ится в `/workspace/.mcp.json`:
 
-| Инструмент | Назначение |
-|---|---|
-| `splunk_search(query, earliest="-24h", latest="now", max_results=20)` | Поиск в Splunk Enterprise (SPL, read-only guardrails) |
-| `slack_post_message(text, channel?, thread_ts?)` | Сообщение в Slack-канал/тред (канал по умолчанию — `SLACK_DEFAULT_CHANNEL`) |
-| `slack_list_channels(limit=200)` | Список публичных/приватных каналов, доступных боту |
-| `github_create_issue(title, body="", repo?, labels?, assignees?)` | Создать GitHub issue |
-| `memory_save_note(title, content, tags?, id?)` | Сохранить/обновить заметку |
-| `memory_search_notes(query, limit=10)` | Поиск по заметкам |
-| `memory_read_note(id)` | Прочитать заметку |
-| `memory_list_notes(limit=50, tag?)` | Список заметок |
-| `memory_delete_note(id)` | Удалить заметку |
+- Slack-бот (Claude Agent SDK) получает путь к этому файлу (`MCP_CONFIG_PATH`, по умолчанию `/workspace/.mcp.json`)
+  при каждом запросе; используется `strict_mcp_config=True`.
+- Claude Code CLI и cron читают тот же `/workspace/.mcp.json` как project-scope MCP-конфиг.
 
-Официальные/community MCP-серверы (GitHub `github/github-mcp-server`, Knowledge Graph Memory, Slack plugin) можно
-добавить в `/workspace/.mcp.json` — формат стандартный. В боте используется `strict_mcp_config`, поэтому серверы
-для бота задаются в `assistant/claude_runner.py` (`mcp_servers`); при необходимости добавьте их и туда.
+Инструменты:
+
+| Сервер | Инструмент | Назначение |
+|---|---|---|
+| `splunk` | `splunk_search(query, earliest="-24h", latest="now", max_results=20)` | Поиск в Splunk Enterprise (SPL, read-only guardrails) |
+| `ops` | `slack_post_message(text, channel?, thread_ts?)` | Сообщение в Slack-канал/тред (канал по умолчанию — `SLACK_DEFAULT_CHANNEL`) |
+| `ops` | `slack_list_channels(limit=200)` | Список публичных/приватных каналов, доступных боту |
+| `ops` | `github_create_issue(title, body="", repo?, labels?, assignees?)` | Создать GitHub issue |
+| `ops` | `memory_save_note(title, content, tags?, id?)` | Сохранить/обновить заметку |
+| `ops` | `memory_search_notes(query, limit=10)` | Поиск по заметкам |
+| `ops` | `memory_read_note(id)` | Прочитать заметку |
+| `ops` | `memory_list_notes(limit=50, tag?)` | Список заметок |
+| `ops` | `memory_delete_note(id)` | Удалить заметку |
+
+### Добавить свой MCP-сервер
+
+Достаточно отредактировать `config/mcp.json` на хосте (файл примонтирован в контейнер; пересобирать образ не нужно,
+изменения подхватываются на следующем запросе к боту / запуске CLI или cron):
+
+```json
+{
+  "mcpServers": {
+    "ops":    { "type": "stdio", "command": "/usr/local/bin/ops-mcp", "args": [] },
+    "splunk": { "type": "stdio", "command": "/usr/local/bin/splunk-mcp", "args": [] },
+    "my-mcp": {
+      "type": "stdio",
+      "command": "/opt/venv/bin/python",
+      "args": ["/opt/assistant/my_mcp.py"],
+      "env": { "MY_TOKEN": "${MY_TOKEN}" }
+    },
+    "remote-mcp": {
+      "type": "http",
+      "url": "https://mcp.example.internal/mcp",
+      "headers": { "Authorization": "Bearer ${REMOTE_TOKEN}" }
+    }
+  }
+}
+```
+
+Секреты кладите в `.env` (переменные окружения контейнера); stdio-серверы получают окружение контейнера плюс
+`env` из конфига. После правки проверьте: `docker compose exec -u claude claude mcp list` (должны быть `ops`,
+`splunk` и ваши серверы в статусе `✔ Connected`) и `make smoke`. Официальные/community MCP-серверы (GitHub
+`github/github-mcp-server`, Knowledge Graph Memory, Slack plugin) подключаются туда же по стандартному формату.
 
 ## Переменные окружения
 
@@ -278,6 +309,7 @@ Code (permissions, `.mcp.json`, `CLAUDE.md`) применялись без ин�
 
 | Том | В контейнере | Что хранит |
 |---|---|---|
+| bind `./config/mcp.json` | `/workspace/.mcp.json` | Единый MCP-конфиг для Slack-бота, CLI и cron (`:ro`) |
 | bind `${PROJECT_PATH}` | `/workspace/project` | Исходники проекта (по умолчанию `:ro`) |
 | `claude-memory` | `/data/memory` | Markdown-заметки памяти |
 | `claude-state` | `/data/state` | SQLite `sessions.db` (связь тредов Slack ↔ сессии Claude) |
@@ -313,8 +345,8 @@ make smoke
 
 ```
 Dockerfile, docker-compose.yml, supervisord.conf, entrypoint.sh
-bin/            ops-mcp, slack-bot, claude-ask, healthcheck
-config/         CLAUDE.md, settings.json, mcp.json (шаблоны для контейнера)
+bin/            ops-mcp, splunk-mcp, slack-bot, claude-ask, healthcheck
+config/         CLAUDE.md, settings.json, mcp.json (единый MCP-конфиг)
 assistant/      модули: slack_bot, claude_runner, mcp_server, splunk, github_api,
                 slack_api, memory, sessions, slack_format, config, errors
 examples/       slack-app-manifest.yaml, crontab.example, cron/*.sh

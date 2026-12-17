@@ -15,11 +15,12 @@
 - В контейнере доступны Linux-инструменты: `bash`, `git`, `curl`, `jq`, `python3`, `ripgrep`, `crontab`,
   `cron`, редакторы и т.д. Ты работаешь от непривилегированного пользователя `claude`.
 
-## MCP-инструменты (`ops`)
+## MCP-инструменты (`ops`, `splunk`)
 
+Сервер `ops` даёт Slack, GitHub и память; сервер `splunk` — поиск в логах Splunk Enterprise.
 Используй их для внешних действий вместо самодельных обходов:
 
-- **`mcp__ops__splunk_search`** — поиск в логах Splunk Enterprise. Параметры: `query` (SPL),
+- **`mcp__splunk__splunk_search`** — поиск в логах Splunk Enterprise. Параметры: `query` (SPL),
   `earliest` (например `-1h`, `-24h`, `-7d`), `latest` (`now`), `max_results` (1–500, по умолчанию 20).
   Начинай с узкого временного окна и конкретного индекса/фильтра, затем расширяй при необходимости.
   Инструмент только для чтения; destructive-команды (`delete`, `outputlookup`, `collect`, `script` и т.п.)

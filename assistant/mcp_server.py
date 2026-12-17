@@ -14,6 +14,7 @@ Tools:
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 import traceback
@@ -334,22 +335,63 @@ TOOLS: list[dict[str, Any]] = [
     },
 ]
 
-_TOOL_BY_NAME: dict[str, dict[str, Any]] = {tool["name"]: tool for tool in TOOLS}
+# Separate MCP servers are exposed from the same implementation:
+#   ops-mcp     (profile "ops")    -> Slack, GitHub issues, persistent memory
+#   splunk-mcp  (profile "splunk") -> Splunk Enterprise log search
+# Keeping Splunk in its own server makes config/mcp.json explicit and avoids
+# exposing duplicate tool names.
+PROFILES: dict[str, list[str]] = {
+    "ops": [tool["name"] for tool in TOOLS if tool["name"] != "splunk_search"],
+    "splunk": ["splunk_search"],
+}
+
+PROFILE_INFO: dict[str, dict[str, str]] = {
+    "ops": {
+        "server_name": "claude-assistant-ops",
+        "instructions": (
+            "Ops tools for the development assistant: Slack messages, GitHub issues and "
+            "persistent notes. Splunk Enterprise search is provided by the separate 'splunk' "
+            "MCP server (splunk_search). Project source is mounted at /workspace/project "
+            "(read-only); put scripts in /workspace/work."
+        ),
+    },
+    "splunk": {
+        "server_name": "claude-assistant-splunk",
+        "instructions": (
+            "Splunk Enterprise log search tools (splunk_search). Read-only queries only; "
+            "project source is mounted at /workspace/project (read-only); put scripts in "
+            "/workspace/work."
+        ),
+    },
+}
 
 
-def list_tools() -> list[dict[str, Any]]:
+def _profile(profile: str) -> str:
+    if profile not in PROFILES:
+        raise ValueError(f"Unknown MCP profile: {profile}")
+    return profile
+
+
+def _tools_by_name(profile: str) -> dict[str, dict[str, Any]]:
+    profile = _profile(profile)
+    names = set(PROFILES[profile])
+    return {tool["name"]: tool for tool in TOOLS if tool["name"] in names}
+
+
+def list_tools(profile: str = "ops") -> list[dict[str, Any]]:
+    tools = _tools_by_name(profile).values()
     return [
         {
             "name": tool["name"],
             "description": tool["description"],
             "inputSchema": tool["inputSchema"],
         }
-        for tool in TOOLS
+        for tool in tools
     ]
 
 
-def call_tool(name: str, arguments: Any) -> dict[str, Any]:
-    tool = _TOOL_BY_NAME.get(name)
+def call_tool(name: str, arguments: Any, profile: str = "ops") -> dict[str, Any]:
+    tool = _tools_by_name(profile).get(name)
     if tool is None:
         return {
             "content": [{"type": "text", "text": f"Unknown tool: {name}"}],
@@ -377,7 +419,8 @@ def call_tool(name: str, arguments: Any) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], "isError": False}
 
 
-def handle_message(message: Any) -> dict[str, Any] | None:
+def handle_message(message: Any, profile: str = "ops") -> dict[str, Any] | None:
+    profile = _profile(profile)
     if not isinstance(message, dict):
         return {
             "jsonrpc": "2.0",
@@ -410,34 +453,38 @@ def handle_message(message: Any) -> dict[str, Any] | None:
 
     if method == "initialize":
         client_version = params.get("protocolVersion") if isinstance(params, dict) else None
+        info = PROFILE_INFO[profile]
         result = {
             "protocolVersion": client_version or DEFAULT_PROTOCOL_VERSION,
             "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": "claude-assistant-ops", "version": __version__},
-            "instructions": (
-                "Ops tools for the development assistant: Slack messages, Splunk Enterprise "
-                "log search, GitHub issues and persistent notes. Project source is mounted "
-                "at /workspace/project (read-only); put scripts in /workspace/work."
-            ),
+            "serverInfo": {"name": info["server_name"], "version": __version__},
+            "instructions": info["instructions"],
         }
         return ok(result)
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": list_tools()})
+        return ok({"tools": list_tools(profile=profile)})
     if method == "tools/call":
         if not isinstance(params, dict):
             return err(-32602, "Invalid params")
         name = params.get("name")
         if not isinstance(name, str) or not name:
             return err(-32602, "Invalid params: tool name is required")
-        return ok(call_tool(name, params.get("arguments")))
+        return ok(call_tool(name, params.get("arguments"), profile=profile))
     return err(-32601, f"Method not found: {method}")
 
 
-def serve(stdin=None, stdout=None) -> None:
-    input_stream = stdin or sys.stdin
-    output_stream = stdout or sys.stdout
+def serve(
+    stdin=None,
+    stdout=None,
+    profile: str = "ops",
+    input_stream=None,
+    output_stream=None,
+) -> None:
+    profile = _profile(profile)
+    input_stream = input_stream or stdin or sys.stdin
+    output_stream = output_stream or stdout or sys.stdout
     for line in input_stream:
         if not line.strip():
             continue
@@ -451,7 +498,7 @@ def serve(stdin=None, stdout=None) -> None:
             }
         else:
             try:
-                response = handle_message(message)
+                response = handle_message(message, profile=profile)
             except Exception as exc:  # noqa: BLE001 - never crash the stdio loop
                 traceback.print_exc(file=sys.stderr)
                 request_id = message.get("id") if isinstance(message, dict) else None
@@ -465,5 +512,17 @@ def serve(stdin=None, stdout=None) -> None:
             output_stream.flush()
 
 
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="claude-assistant MCP stdio server")
+    parser.add_argument(
+        "--profile",
+        choices=sorted(PROFILES),
+        default="ops",
+        help="Tool profile to expose (default: ops)",
+    )
+    args = parser.parse_args(argv)
+    serve(profile=args.profile)
+
+
 if __name__ == "__main__":
-    serve()
+    main()

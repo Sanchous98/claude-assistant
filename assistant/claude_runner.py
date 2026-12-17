@@ -38,6 +38,7 @@ def _tool_status(name: str) -> str:
         "Task": "Запускаю подзадачу",
         "mcp__ops__slack_post_message": "Пишу в Slack",
         "mcp__ops__slack_list_channels": "Смотрю каналы Slack",
+        "mcp__splunk__splunk_search": "Ищу в логах Splunk",
         "mcp__ops__splunk_search": "Ищу в логах Splunk",
         "mcp__ops__github_create_issue": "Создаю issue в GitHub",
         "mcp__ops__memory_save_note": "Сохраняю заметку в память",
@@ -58,6 +59,8 @@ class ClaudeRunner:
         model: str | None = None,
         mcp_command: str = "/usr/local/bin/ops-mcp",
         mcp_args: list[str] | None = None,
+        splunk_mcp_command: str = "/usr/local/bin/splunk-mcp",
+        mcp_config_path: str | Path | None = None,
         system_prompt_append: str = "",
         cli_path: str | None = None,
         client_factory: Callable[[Any], Any] | None = None,
@@ -67,6 +70,8 @@ class ClaudeRunner:
         self.model = model if model is not None else (env("ANTHROPIC_MODEL") or None)
         self.mcp_command = mcp_command
         self.mcp_args = list(mcp_args or [])
+        self.splunk_mcp_command = splunk_mcp_command
+        self.mcp_config_path = str(mcp_config_path) if mcp_config_path is not None else None
         self.system_prompt_append = system_prompt_append
         self.cli_path = cli_path
         self._client_factory = client_factory
@@ -88,13 +93,26 @@ class ClaudeRunner:
         system_prompt: dict[str, Any] = {"type": "preset", "preset": "claude_code"}
         if self.system_prompt_append:
             system_prompt["append"] = self.system_prompt_append
-        mcp_servers = {
-            "ops": {
-                "type": "stdio",
-                "command": self.mcp_command,
-                "args": self.mcp_args,
+        # Use the same shared MCP config file as Claude Code CLI/cron if available
+        # (bind-mounted from config/mcp.json into /workspace/.mcp.json). Fall back
+        # to built-in ops + splunk stdio servers when running outside the image.
+        raw_config_path = self.mcp_config_path or env("MCP_CONFIG_PATH", "/workspace/.mcp.json")
+        config_path = Path(raw_config_path)
+        if config_path.is_file():
+            mcp_servers: Any = str(config_path)
+        else:
+            mcp_servers = {
+                "ops": {
+                    "type": "stdio",
+                    "command": self.mcp_command,
+                    "args": self.mcp_args,
+                },
+                "splunk": {
+                    "type": "stdio",
+                    "command": self.splunk_mcp_command,
+                    "args": [],
+                },
             }
-        }
         kwargs: dict[str, Any] = {
             "cwd": self.workdir,
             "system_prompt": system_prompt,

@@ -21,6 +21,10 @@ services:
       WORK_DIR: /workspace/work
       SOURCE_DIR: /workspace/project
     volumes:
+      # Single shared MCP config for both the Slack bot (Agent SDK) and Claude
+      # Code CLI/cron. Edit ./config/mcp.json on the host; changes are picked up
+      # on the next agent request without rebuilding the image.
+      - ./config/mcp.json:/workspace/.mcp.json:ro
       # Project source code: read-only by default. Change ":ro" to ":rw" if the
       # agent should be able to edit it.
       - "${PROJECT_PATH:-./project}:/workspace/project:ro"

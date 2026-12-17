@@ -4,6 +4,11 @@
       "type": "stdio",
       "command": "/usr/local/bin/ops-mcp",
       "args": []
+    },
+    "splunk": {
+      "type": "stdio",
+      "command": "/usr/local/bin/splunk-mcp",
+      "args": []
     }
   }
 }

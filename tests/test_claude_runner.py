@@ -1,5 +1,8 @@
 import asyncio
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 from assistant.claude_runner import ClaudeRunner
@@ -133,30 +136,57 @@ class ClaudeRunnerTests(unittest.TestCase):
         return runner, captured, options_seen
 
     def test_build_options(self):
-        runner, _, _ = self.make_runner([], model="claude-sonnet-5", system_prompt_append="extra")
-        opts = runner.build_options(session_id="sess-old")
-        kw = opts.kwargs
-        self.assertEqual(kw["cwd"], "/workspace")
-        self.assertEqual(kw["permission_mode"], "bypassPermissions")
-        self.assertEqual(kw["model"], "claude-sonnet-5")
-        self.assertEqual(kw["resume"], "sess-old")
-        self.assertTrue(kw["strict_mcp_config"])
-        self.assertEqual(kw["setting_sources"], ["user", "project"])
-        self.assertTrue(kw["include_partial_messages"])
-        self.assertEqual(kw["mcp_servers"]["ops"]["type"], "stdio")
-        self.assertEqual(kw["mcp_servers"]["ops"]["command"], "/usr/local/bin/ops-mcp")
-        self.assertEqual(kw["system_prompt"]["append"], "extra")
-        self.assertEqual(kw["system_prompt"]["preset"], "claude_code")
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = Path(tmp) / ".mcp.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "mcpServers": {
+                            "ops": {"type": "stdio", "command": "/usr/local/bin/ops-mcp"},
+                            "splunk": {"type": "stdio", "command": "/usr/local/bin/splunk-mcp"},
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            runner, _, _ = self.make_runner(
+                [],
+                model="claude-sonnet-5",
+                system_prompt_append="extra",
+                mcp_config_path=config_path,
+            )
+            opts = runner.build_options(session_id="sess-old")
+            kw = opts.kwargs
+            self.assertEqual(kw["cwd"], "/workspace")
+            self.assertEqual(kw["permission_mode"], "bypassPermissions")
+            self.assertEqual(kw["model"], "claude-sonnet-5")
+            self.assertEqual(kw["resume"], "sess-old")
+            self.assertTrue(kw["strict_mcp_config"])
+            self.assertEqual(kw["setting_sources"], ["user", "project"])
+            self.assertTrue(kw["include_partial_messages"])
+            # Shared config file path is passed to Claude Agent SDK/CLI.
+            self.assertEqual(kw["mcp_servers"], str(config_path))
+            self.assertEqual(kw["system_prompt"]["append"], "extra")
+            self.assertEqual(kw["system_prompt"]["preset"], "claude_code")
 
-        opts2 = runner.build_options(session_id=None)
-        self.assertNotIn("resume", opts2.kwargs)
+            opts2 = runner.build_options(session_id=None)
+            self.assertNotIn("resume", opts2.kwargs)
+
+        # Missing config path falls back to built-in ops + splunk stdio definitions.
+        fallback_runner, _, _ = self.make_runner(
+            [], mcp_config_path="/nonexistent/mcp.json"
+        )
+        fallback = fallback_runner.build_options()
+        mcp = fallback.kwargs["mcp_servers"]
+        self.assertEqual(mcp["ops"]["command"], "/usr/local/bin/ops-mcp")
+        self.assertEqual(mcp["splunk"]["command"], "/usr/local/bin/splunk-mcp")
 
     def test_run_streams_tool_status_and_final_text(self):
         messages = [
             SystemMessage("init", {"session_id": "sess-initial"}),
-            StreamEvent({"type": "content_block_start", "content_block": {"type": "tool_use", "name": "mcp__ops__splunk_search"}}),
+            StreamEvent({"type": "content_block_start", "content_block": {"type": "tool_use", "name": "mcp__splunk__splunk_search"}}),
             StreamEvent({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Привет"}}),
-            AssistantMessage([TextBlock("Привет"), ToolUseBlock("mcp__ops__splunk_search")]),
+            AssistantMessage([TextBlock("Привет"), ToolUseBlock("mcp__splunk__splunk_search")]),
             UserMessage(content=[ToolResultBlock()], tool_use_result={"ok": True}),
             # A subagent message must be ignored.
             AssistantMessage([TextBlock("subagent text")], parent_tool_use_id="parent-1"),
