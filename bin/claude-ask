@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Headless one-shot Claude invocation used by cron jobs and shell scripts.
+# Cron does not inherit the container environment, so this wrapper loads the
+# selected variables from ~/.assistant/env (written by entrypoint.sh).
+set -euo pipefail
+
+ENV_FILE="${HOME:-/home/claude}/.assistant/env"
+if [ -r "$ENV_FILE" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "$ENV_FILE"
+    set +a
+fi
+
+export PATH="/usr/local/bin:/usr/local/sbin:/opt/venv/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+if [ "$#" -eq 0 ]; then
+    echo "usage: claude-ask \"prompt\"" >&2
+    exit 2
+fi
+
+cd /workspace
+# Headless runs have no one to answer permission prompts; this container is the
+# isolation boundary and runs as the unprivileged claude user.
+exec /usr/local/bin/claude --dangerously-skip-permissions -p "$*"

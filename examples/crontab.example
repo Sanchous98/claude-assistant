@@ -1,0 +1,17 @@
+# Example crontab for the claude-assistant container (user: claude).
+# Install with:
+#   docker compose exec -u claude crontab /workspace/work/crontab.example
+# Or let the agent create tasks with `crontab -l` / `crontab -e`.
+#
+# Note: cron jobs do NOT inherit the container environment. Use the full path
+# /usr/local/bin/claude-ask (it loads ~/.assistant/env) and set PATH/logs here.
+
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin
+TZ=Europe/Moscow
+
+# Daily Splunk error report to Slack at 09:00
+0 9 * * * /usr/local/bin/claude-ask "Проверь в Splunk ошибки (index=main level=ERROR или level=CRITICAL) за последние 24 часа, сгруппируй по сервисам/хостам, выдели главные причины и пришли краткий отчёт в Slack в канал по умолчанию через slack_post_message. Не создавай GitHub issue без явной просьбы." >> /workspace/work/logs/cron.log 2>&1
+
+# Weekly summary every Monday at 10:00 (example of a custom script)
+# 0 10 * * 1 /workspace/work/scripts/weekly_report.sh >> /workspace/work/logs/cron.log 2>&1

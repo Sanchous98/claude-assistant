@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SUPERVISOR_CONF="/opt/assistant/supervisord.conf"
+supervisorctl -c "$SUPERVISOR_CONF" status slack-bot | grep -q RUNNING
+supervisorctl -c "$SUPERVISOR_CONF" status cron | grep -q RUNNING

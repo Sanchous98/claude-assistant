@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PYTHONPATH="/opt/assistant${PYTHONPATH:+:${PYTHONPATH}}"
+exec /opt/venv/bin/python -m assistant.mcp_server "$@"

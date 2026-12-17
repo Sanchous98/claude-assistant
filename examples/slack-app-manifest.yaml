@@ -1,0 +1,48 @@
+# Slack app manifest for the full-dialogue assistant bot.
+#
+# Use it at https://api.slack.com/apps -> "Create New App" -> "From an app manifest"
+# (choose your workspace, paste this YAML, adjust the name/description if needed).
+# Then:
+#   1. Basic Information -> App-Level Tokens -> Generate Token and Scopes:
+#      add scope `connections:write`, copy the `xapp-...` token -> SLACK_APP_TOKEN
+#   2. Install App -> copy "Bot User OAuth Token" (`xoxb-...`) -> SLACK_BOT_TOKEN
+#   3. Invite the bot to channels you want it to use (/invite @Claude Assistant)
+display_information:
+  name: Claude Assistant
+  description: Development assistant bot (Slack Socket Mode + Claude)
+  background_color: "#1a1d29"
+
+features:
+  app_home:
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: Claude Assistant
+    always_online: true
+
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - channels:history
+      - channels:read
+      - chat:write
+      - groups:history
+      - groups:read
+      - im:history
+      - im:read
+      - im:write
+      - users:read
+
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_mention
+      - message.channels
+      - message.groups
+      - message.im
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

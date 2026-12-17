@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "ops": {
+      "type": "stdio",
+      "command": "/usr/local/bin/ops-mcp",
+      "args": []
+    }
+  }
+}

@@ -1,0 +1,50 @@
+name: claude-assistant
+
+services:
+  claude-assistant:
+    build:
+      context: .
+      args:
+        USER_UID: "${USER_UID:-1000}"
+        USER_GID: "${USER_GID:-1000}"
+        CLAUDE_CODE_VERSION: "${CLAUDE_CODE_VERSION:-2.1.352}"
+    image: claude-assistant:latest
+    container_name: claude-assistant
+    init: true
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # Paths inside the container (also used by the MCP tools and cron helpers).
+      MEMORY_DIR: /data/memory
+      STATE_DIR: /data/state
+      WORK_DIR: /workspace/work
+      SOURCE_DIR: /workspace/project
+    volumes:
+      # Project source code: read-only by default. Change ":ro" to ":rw" if the
+      # agent should be able to edit it.
+      - "${PROJECT_PATH:-./project}:/workspace/project:ro"
+      - claude-memory:/data/memory
+      - claude-state:/data/state
+      - claude-work:/workspace/work
+      - claude-home:/home/claude
+      - claude-cron:/var/spool/cron/crontabs
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    stop_grace_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  claude-memory:
+  claude-state:
+  claude-work:
+  claude-home:
+  claude-cron:
